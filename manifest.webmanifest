@@ -1,0 +1,37 @@
+{
+  "name": "山居 · 个人数字内容中枢",
+  "short_name": "山居",
+  "description": "收得进、找得回、搬得走。数据只存在你自己的设备上。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./#/inbox",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f4ed",
+  "theme_color": "#f7f4ed",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "./icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "share_target": {
+    "action": "./share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        { "name": "files", "accept": ["image/*", "video/*", "audio/*", "application/pdf", "text/plain", "text/markdown"] }
+      ]
+    }
+  },
+  "shortcuts": [
+    { "name": "添加一条", "url": "./#/capture", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "搜索", "url": "./#/search" }
+  ]
+}
