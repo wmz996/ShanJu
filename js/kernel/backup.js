@@ -4,8 +4,10 @@ import { makeZip, readZip } from '../lib/zip.js';
 import { normalizeItem, mergeItems } from '../lib/model.js';
 import { kernel } from './kernel.js';
 import { sha256Hex } from '../lib/text.js';
+import { convertLegacyRecord, buildCatPath, guessMime } from '../lib/legacy.js';
 
 const APP = 'ShanJu';
+const dec = new TextDecoder();
 
 export async function exportZip({ includeDeleted = false } = {}) {
   const items = [...kernel.items.values()].filter(i => includeDeleted || !i.deletedAt);
@@ -39,41 +41,52 @@ export async function exportJson() {
   return { blob: new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), name: `shanju-${stamp()}.json`, count: items.length };
 }
 
-export async function importFile(file, { mode = 'merge' } = {}) {
-  const name = (file.name || '').toLowerCase();
-  let incoming = [];
-  let blobEntries = [];
-  if (name.endsWith('.json')) {
-    const data = JSON.parse(await file.text());
-    incoming = data.items || (Array.isArray(data) ? data : []);
-  } else if (name.endsWith('.zip')) {
-    const entries = await readZip(await file.arrayBuffer());
-    const map = new Map(entries.map(e => [e.name, e]));
-    const manifest = map.get('manifest.json');
-    if (manifest) {
-      const m = JSON.parse(new TextDecoder().decode(manifest.data));
-      if (m.format === 'shanju-v1') {
-        incoming = JSON.parse(new TextDecoder().decode(map.get('items.json').data));
-        blobEntries = entries.filter(e => e.name.startsWith('blobs/'));
-      } else {
-        incoming = adaptLegacy(entries, map, m);
-        blobEntries = entries.filter(e => e.name.startsWith('blobs/'));
-      }
-    } else {
-      throw new Error('压缩包里没有 manifest.json，无法判断格式');
-    }
-  } else {
-    throw new Error('只支持 .zip 或 .json 备份');
+// 单文件保持旧签名；多文件（旧备份会分卷）走 importFiles。
+export async function importFile(file, opts = {}) {
+  return importFiles([file], opts);
+}
+
+export async function importFiles(files, { mode = 'merge' } = {}) {
+  const list = [...files].filter(Boolean);
+  if (!list.length) throw new Error('没有选中文件');
+
+  const jsonFile = list.find(f => (f.name || '').toLowerCase().endsWith('.json'));
+  if (jsonFile && list.length === 1) {
+    const data = JSON.parse(await jsonFile.text());
+    const incoming = data.items || (Array.isArray(data) ? data : []);
+    return commit(incoming, [], { mode, label: 'JSON' });
   }
 
+  const packs = [];
+  for (const f of list) {
+    if (!(f.name || '').toLowerCase().endsWith('.zip')) continue;
+    const entries = await readZip(await f.arrayBuffer());
+    const map = new Map(entries.map(e => [e.name, e]));
+    const mEntry = map.get('manifest.json');
+    if (!mEntry) throw new Error(`${f.name} 里没有 manifest.json，无法判断格式`);
+    packs.push({ entries, map, m: JSON.parse(dec.decode(mEntry.data)), name: f.name });
+  }
+  if (!packs.length) throw new Error('只支持 .zip 或 .json 备份');
+
+  const native = packs[0].m.format === 'shanju-v1';
+  if (native) {
+    const incoming = JSON.parse(dec.decode(packs[0].map.get('items.json').data));
+    const blobEntries = packs[0].entries.filter(e => e.name.startsWith('blobs/'));
+    return commit(incoming, blobEntries, { mode, label: '山居备份' });
+  }
+
+  const { items, blobs } = await adaptLegacy(packs);
+  return commit(items, blobs, { mode, label: `米仓备份（${packs.length} 卷）` });
+}
+
+async function commit(incoming, blobEntries, { mode, label }) {
   // 附件先落库，再按哈希引用
   const bySha = new Map();
   for (const e of blobEntries) {
-    const sha = e.name.replace('blobs/', '');
+    const sha = e.name ? e.name.replace('blobs/', '') : e.sha256;
     const buf = e.data;
-    if (!(await db.get('blobs', sha))) {
-      await db.put('blobs', { sha256: sha, blob: new Blob([buf]), size: buf.byteLength, at: Date.now() });
-    }
+    const have = await db.get('blobs', sha);
+    if (!have) await db.put('blobs', { sha256: sha, blob: new Blob([buf]), size: buf.byteLength, at: Date.now() });
     bySha.set(sha, true);
   }
 
@@ -95,42 +108,73 @@ export async function importFile(file, { mode = 'merge' } = {}) {
       updated++;
     }
   }
-  kernel.log('ok', `导入完成：新增 ${added}，更新 ${updated}，跳过 ${skipped}`);
+  kernel.log('ok', `${label}导入完成：新增 ${added}，更新 ${updated}，跳过 ${skipped}`);
   kernel.emit('items:changed', { type: 'import' });
   return { added, updated, skipped, total: incoming.length };
 }
 
-// 旧版（米仓/拾藏）备份：尽力映射，字段对不上就丢弃，不假装完整。
-function adaptLegacy(entries, map, manifest) {
-  const recEntry = map.get('records.json');
-  if (!recEntry) throw new Error('旧格式备份里没有 records.json，无法迁移');
-  const records = JSON.parse(new TextDecoder().decode(recEntry.data));
-  const assetEntries = entries.filter(e => e.name.startsWith('assets/'));
-  const out = [];
-  for (const r of records) {
-    const files = [];
-    for (const aid of r.assetIds || []) {
-      const hit = assetEntries.find(e => e.name.includes(aid));
-      if (!hit) continue;
-      files.push({ id: aid, sha256: '', name: hit.name.split('/').pop(), mime: '', size: hit.data.byteLength });
+// ---- 旧版（米仓/拾藏）----
+// 备份结构见旧仓库 docs/BACKUP_FORMAT.md：manifest + records/categories/tags/assets.json
+// 附件在 assets/<id>.<ext>，缩略图在 thumbs/<id>.jpg，大库会按 part 分卷。
+async function adaptLegacy(packs) {
+  const readJson = name => {
+    for (const p of packs) {
+      const e = p.map.get(name);
+      if (e) { try { return JSON.parse(dec.decode(e.data)); } catch { return null; } }
     }
-    out.push(normalizeItem({
-      id: `legacy_${r.id || crypto.randomUUID()}`,
-      title: r.title || '',
-      note: r.note || '',
-      text: r.textContent || r.text || '',
-      url: (r.links && r.links[0]) || r.source || '',
-      tags: (r.tagNames || (r.tags || []).map(t => t.name || t)).filter(Boolean),
-      kind: ({ image: 'image', video: 'video', audio: 'audio', url: 'link', text: 'text' })[r.type] || 'file',
-      files,
-      source: { type: 'import', ref: 'legacy' },
-      createdAt: Date.parse(r.createdAt) || Date.now(),
-      updatedAt: Date.parse(r.updatedAt) || Date.now(),
-      ext: { legacy: { categoryId: r.categoryId || '', series: r.content?.series || '' } }
-    }));
+    return null;
+  };
+
+  const records = [];
+  for (const p of packs) if (p.map.get('records.json')) records.push(...JSON.parse(dec.decode(p.map.get('records.json').data)));
+  if (!records.length) throw new Error('旧格式备份里没有 records.json，无法迁移');
+
+  const tags = readJson('tags.json') || [];
+  const cats = readJson('categories.json') || [];
+  const assets = readJson('assets.json') || [];
+
+  const tagName = new Map((Array.isArray(tags) ? tags : []).map(t => [t.id, t.name || t.title || '']));
+  const catPath = buildCatPath(Array.isArray(cats) ? cats : []);
+  const assetMeta = new Map((Array.isArray(assets) ? assets : []).map(a => [a.id, a]));
+
+  const fileById = new Map();
+  const blobs = [];
+
+  // 第一遍：附件本体，顺便算哈希（旧包里有 checksums.json，但自己算一遍更稳）
+  for (const p of packs) {
+    for (const e of p.entries) {
+      const m = /^assets\/(.+)$/.exec(e.name);
+      if (!m) continue;
+      const id = m[1].replace(/\.[^.]+$/, '');
+      const buf = e.data;
+      const sha = await sha256Hex(buf);
+      const meta = assetMeta.get(id) || {};
+      const name = meta.name || m[1];
+      const mime = meta.mime || meta.type || guessMime(name);
+      const f = { id: sha, sha256: sha, name, mime, size: buf.byteLength };
+      if (meta.duration) f.duration = Number(meta.duration) || 0;
+      if (meta.width) f.width = Number(meta.width) || 0;
+      fileById.set(id, f);
+      blobs.push({ sha256: sha, data: buf });
+    }
   }
-  kernel.log('warn', `按旧格式迁移 ${out.length} 条，附件按文件名匹配，可能不全`);
-  return out;
+
+  // 第二遍：旧缩略图，直接接管，不用重算（视频要挂两个键：默认帧和指定帧）
+  for (const p of packs) {
+    for (const e of p.entries) {
+      const m = /^thumbs\/(.+)$/.exec(e.name);
+      if (!m) continue;
+      const id = m[1].replace(/\.[^.]+$/, '');
+      const f = fileById.get(id);
+      if (!f) continue;
+      blobs.push({ sha256: `t:${f.sha256}`, data: e.data });
+      if ((f.mime || '').startsWith('video/')) blobs.push({ sha256: `t:${f.sha256}@0.30`, data: e.data });
+    }
+  }
+
+  const items = records.map(r => convertLegacyRecord(r, { tagName, catPath, fileById }));
+  kernel.log('warn', `按旧格式迁移 ${items.length} 条，附件已按内容哈希重新落库`);
+  return { items, blobs };
 }
 
 function strip(item) { const { searchText, ...rest } = item; return rest; }

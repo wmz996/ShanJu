@@ -1,6 +1,7 @@
 import { $, $$, icon, emptyState, debounce } from '../../kernel/ui.js';
 import { dayKey, dayLabel, fmtRelative, highlight } from '../../lib/text.js';
-import { KIND_LABEL } from '../../lib/model.js';
+import { KIND_LABEL, partsOf } from '../../lib/model.js';
+import { pickCover } from '../../lib/media.js';
 
 export const manifest = { id: 'search', title: '搜索', icon: 'search', order: 2 };
 
@@ -42,19 +43,49 @@ export async function render(root, ctx) {
       return;
     }
     const terms = q.split(/\s+/);
+    const narrow = found.length > 6
+      ? `<div class="card" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px">
+           <span class="muted" style="font-size:12px">命中 ${found.length} 条，先收窄再看更省事</span>
+           <a class="btn small" href="#/inbox?q=${encodeURIComponent(q)}">按时间/来源/有没有图收窄</a>
+         </div>`
+      : '';
     const groups = new Map();
     for (const it of found) {
       const k = dayKey(it.createdAt);
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(it);
     }
-    results.innerHTML = [...groups.entries()].map(([k, g]) => `
+    results.innerHTML = narrow + [...groups.entries()].map(([k, g]) => `
       <div class="day-head"><h3>${dayLabel(g[0].createdAt)}</h3><span class="count">${g.length}</span></div>
-      ${g.map(it => `<article class="item" data-id="${it.id}" tabindex="0" style="grid-template-columns:1fr auto">
-        <div><div class="t">${highlight(it.title, terms)}</div>
-        <div class="d">${highlight((it.note || it.text || it.url || '').slice(0, 160), terms)}</div></div>
-        <div class="m">${KIND_LABEL[it.kind] || ''}<br>${fmtRelative(it.createdAt)}</div>
-      </article>`).join('')}`).join('');
+      ${g.map(it => row(it, terms)).join('')}`).join('');
+    fillThumbs();
+  }
+
+
+  function row(it, terms) {
+    const cover = pickCover(it);
+    const p = partsOf(it);
+    const thumb = cover
+      ? `<div class="thumb ${cover.mime.startsWith('video/') ? 'is-video' : ''}" data-sha="${cover.sha256}" data-mime="${cover.mime}" data-time="${cover.time || 0}">${icon('image')}${cover.mime.startsWith('video/') ? '<span class="play" aria-hidden="true">▶</span>' : ''}</div>`
+      : `<div class="thumb no-media">${icon(p.link ? 'link' : p.text ? 'text' : 'file')}</div>`;
+    return `<article class="item" data-id="${it.id}" tabindex="0">
+      ${thumb}
+      <div class="body"><div class="t">${highlight(it.title, terms)}</div>
+      <div class="d">${highlight((it.note || it.text || it.url || '').slice(0, 160), terms)}</div></div>
+      <div class="when">${fmtRelative(it.createdAt)}</div>
+    </article>`;
+  }
+
+  async function fillThumbs() {
+    for (const el of $$('[data-sha]', results)) {
+      const file = { sha256: el.dataset.sha, mime: el.dataset.mime };
+      const url = await kernel.thumbUrl(file, Number(el.dataset.time) || 0);
+      if (!url) continue;
+      const img = new Image(); img.alt = ''; img.loading = 'lazy';
+      img.onerror = () => { img.remove(); el.classList.remove('loaded'); };
+      img.src = url;
+      el.prepend(img); el.classList.add('loaded');
+    }
   }
 
   const run = debounce(() => {

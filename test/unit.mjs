@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { tokenize, uid, fmtBytes, fmtDate, stripHtml, truncate } from '../js/lib/text.js';
 import { SearchIndex } from '../js/lib/search.js';
-import { normalizeItem, mergeItems, buildSearchText } from '../js/lib/model.js';
+import { normalizeItem, mergeItems, buildSearchText, partsOf, kindMatches, describeParts } from '../js/lib/model.js';
+import { convertLegacyRecord, buildCatPath, guessMime } from '../js/lib/legacy.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('  ok', name); };
@@ -117,6 +118,75 @@ t('合并：附件去重按哈希', () => {
   const a = normalizeItem({ id: 'k', files: [f] });
   const b = normalizeItem({ id: 'k', files: [{ ...f }, { ...f, sha256: 'h2' }] });
   assert.equal(mergeItems(a, b).files.length, 2);
+});
+
+
+t('构成：图片和视频同时存在时，两个分类都算包含', () => {
+  const it = normalizeItem({ files: [
+    { name: 'a.jpg', mime: 'image/jpeg', size: 1, sha256: 'h1' },
+    { name: 'b.mp4', mime: 'video/mp4', size: 2, sha256: 'h2' }
+  ] });
+  const p = partsOf(it);
+  assert.equal(p.image, 1);
+  assert.equal(p.video, 1);
+  assert.equal(kindMatches(it, 'image'), true);
+  assert.equal(kindMatches(it, 'video'), true);
+  assert.equal(kindMatches(it, 'audio'), false);
+  assert.equal(kindMatches(it, 'mixed'), true);
+  assert.equal(describeParts(it), '1 张图 · 1 个视频');
+});
+
+t('构成：纯文字笔记不算有链接', () => {
+  const it = normalizeItem({ note: '一句话' });
+  assert.equal(kindMatches(it, 'text'), true);
+  assert.equal(kindMatches(it, 'link'), false);
+  assert.equal(kindMatches(it, 'mixed'), false);
+});
+
+t('构成：只有链接、没有任何附件', () => {
+  const it = normalizeItem({ url: 'https://example.com' });
+  assert.equal(kindMatches(it, 'link'), true);
+  assert.equal(kindMatches(it, 'text'), false);
+});
+
+t('旧数据：附件 id 映射成哈希，标签 id 映射成名字，封面保留', () => {
+  const tagName = new Map([['t1', '报销'], ['t2', '房子']]);
+  const catPath = buildCatPath([
+    { id: 'c1', name: '素材', parentId: null },
+    { id: 'c2', name: '参考', parentId: 'c1' }
+  ]);
+  const fileById = new Map([
+    ['a1', { sha256: 'h1', name: 'p.jpg', mime: 'image/jpeg', size: 10 }],
+    ['a2', { sha256: 'h2', name: 'v.mp4', mime: 'video/mp4', size: 20, duration: 12 }]
+  ]);
+  const it = convertLegacyRecord({
+    id: 'r1', type: 'web', title: '', note: '备注一句',
+    links: ['https://x.test'], tagIds: ['t1', 't2'], assetIds: ['a1', 'a2'],
+    categoryId: 'c2', coverAssetId: 'a2', content: { textContent: '正文', duration: 12 },
+    createdAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-01-03T03:04:05.000Z'
+  }, { tagName, catPath, fileById });
+  const norm = normalizeItem(it);
+  assert.equal(it.id, 'legacy_r1');
+  assert.equal(it.url, 'https://x.test');
+  assert.equal(it.files.length, 2);
+  assert.deepEqual(it.tags.sort(), ['参考', '房子', '报销'].sort());
+  assert.equal(it.ext.cover.sha256, 'h2');
+  assert.equal(norm.kind, 'mixed');
+  assert.equal(norm.meta.duration, 12);
+  assert.equal(norm.title, '正文');
+});
+
+t('旧数据：分类路径逐级拼出来', () => {
+  const p = buildCatPath([
+    { id: 'a', name: '一级', parentId: null },
+    { id: 'b', name: '二级', parentId: 'a' }
+  ]);
+  assert.equal(p.get('b'), '一级/二级');
+});
+
+t('旧数据：扩展名推断类型', () => {
+  assert.equal(guessMime('a.MP4'), 'video/mp4');
+  assert.equal(guessMime('b.unknown'), 'application/octet-stream');
 });
 
 console.log(`\n单元测试 ${n} 项通过`);

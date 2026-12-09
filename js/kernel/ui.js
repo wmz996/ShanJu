@@ -86,7 +86,9 @@ export const ICONS = {
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-6 4 4 3-3 4 5"/>',
   link: '<path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/>',
   text: '<path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
-  file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4"/>'
+  file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4"/>',
+  list: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'
 };
 
 export function icon(name, cls = '') {

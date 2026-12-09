@@ -68,6 +68,43 @@ export function buildSearchText(item) {
   return normalize(parts.filter(Boolean).join(' \n '));
 }
 
+// 一条记录的「实际构成」。kind 是主类型，用来显示；构成用来筛选。
+// 米仓的教训：type 是标签，不是互斥开关。一条里同时有图和视频是正常的。
+export function partsOf(item = {}) {
+  const p = { image: 0, video: 0, audio: 0, file: 0, link: 0, text: 0 };
+  for (const f of item.files || []) {
+    const t = kindOfMime(f.mime, f.name);
+    if (t === 'image' || t === 'video' || t === 'audio') p[t] += 1;
+    else p.file += 1;
+  }
+  if (item.url) p.link = 1;
+  if (!(item.files || []).length && !item.url) p.text = 1;
+  return p;
+}
+
+// 筛选语义：包含，而不是等于。点图片，凡是有图的都出来。
+export function kindMatches(item, key) {
+  if (!key) return true;
+  const p = partsOf(item);
+  if (key === 'mixed') {
+    const n = ['image', 'video', 'audio', 'file', 'link', 'text'].filter(k => p[k] > 0).length;
+    return n >= 2;
+  }
+  return (p[key] || 0) > 0;
+}
+
+export function describeParts(item = {}) {
+  const p = partsOf(item);
+  const out = [];
+  if (p.image) out.push(`${p.image} 张图`);
+  if (p.video) out.push(`${p.video} 个视频`);
+  if (p.audio) out.push(`${p.audio} 段音频`);
+  if (p.file) out.push(`${p.file} 个文件`);
+  if (p.link) out.push('链接');
+  if (p.text) out.push('文字');
+  return out.join(' · ') || '空';
+}
+
 export const KIND_LABEL = { text: '笔记', link: '链接', image: '图片', video: '视频', audio: '音频', file: '文件', mixed: '混合' };
 export const SOURCE_LABEL = { share: '分享进来', paste: '粘贴', upload: '上传', clipboard: '剪贴板', manual: '手动记录', import: '导入', ocr: '截图取字' };
 

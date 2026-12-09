@@ -3,7 +3,7 @@
 import * as db from './db.js';
 import * as blob from './blob.js';
 import { SearchIndex } from '../lib/search.js';
-import { normalizeItem, buildSearchText, KIND_LABEL } from '../lib/model.js';
+import { normalizeItem, buildSearchText, kindMatches, KIND_LABEL } from '../lib/model.js';
 import { uid } from '../lib/text.js';
 
 const listeners = new Map();
@@ -13,7 +13,7 @@ let readyPromise = null;
 export const kernel = {
   items: new Map(),
   index: new SearchIndex(),
-  version: '0.1.0',
+  version: '0.2.0',
   schema: 1,
 
   get ready() { return readyPromise || (readyPromise = this.boot()); },
@@ -87,11 +87,16 @@ export const kernel = {
   // ---- 读 ----
   get(id) { return this.items.get(id) || null; },
 
-  list({ kind = '', tag = '', sourceType = '', deleted = false, q = '', sort = 'time' } = {}) {
+  // kind 是单个主类型（旧调用方），kinds 是多个「包含」条件，同时满足才留。
+  // since / hasFile / types 是给搜索后的收窄用的，不做成独立页面。
+  list({ kind = '', kinds = [], tag = '', sourceType = '', since = 0, hasFile = false, deleted = false, q = '', sort = 'time' } = {}) {
     let arr = [...this.items.values()].filter(it => (deleted ? !!it.deletedAt : !it.deletedAt));
-    if (kind) arr = arr.filter(it => it.kind === kind);
+    if (kinds.length) arr = arr.filter(it => kinds.every(k => kindMatches(it, k)));
+    else if (kind) arr = arr.filter(it => kindMatches(it, kind));
     if (tag) arr = arr.filter(it => it.tags.includes(tag));
     if (sourceType) arr = arr.filter(it => it.source.type === sourceType);
+    if (since) arr = arr.filter(it => it.createdAt >= since);
+    if (hasFile) arr = arr.filter(it => (it.files || []).length > 0);
     if (q) {
       const ids = this.index.search(q) || [];
       const set = new Set(ids);
@@ -191,7 +196,10 @@ export const kernel = {
     await db.del('items', id);
     for (const f of it.files) {
       const stillUsed = [...this.items.values()].some(x => x.files.some(g => g.sha256 === f.sha256));
-      if (!stillUsed) await blob.removeBlob(f.sha256);
+      if (!stillUsed) {
+        await blob.removeBlob(f.sha256);
+        await dropThumbs(f.sha256);
+      }
     }
     this.log('warn', `彻底删除：${it.title}`, { id });
     this.emit('items:changed', { type: 'purge', id });
@@ -225,9 +233,11 @@ export const kernel = {
     return opts?.format === 'json' ? exportJson(opts) : exportZip(opts);
   },
 
-  async importAll(file, opts) {
-    const { importFile } = await import('./backup.js');
-    return importFile(file, opts);
+  async importAll(input, opts) {
+    const { importFile, importFiles } = await import('./backup.js');
+    return Array.isArray(input) || input?.[Symbol.iterator] && !(input instanceof Blob)
+      ? importFiles([...input], opts)
+      : importFile(input, opts);
   },
 
   async emptyTrash() {
@@ -242,6 +252,73 @@ export const kernel = {
     this.emit('items:changed', { type: 'wipe' });
   }
 };
+
+// ---- 缩略图 ----
+// 键是 t:<源文件哈希>，视频封面再带 @时间。存在 blobs 里，导出时不会被带上（可随时重建）。
+const thumbCache = new Map();
+const thumbQueue = [];
+let thumbRunning = 0;
+
+export function thumbKey(sha, time) {
+  return time ? `t:${sha}@${Number(time).toFixed(2)}` : `t:${sha}`;
+}
+
+function pumpThumbs() {
+  while (thumbRunning < 2 && thumbQueue.length) {
+    const job = thumbQueue.shift();
+    thumbRunning += 1;
+    job.run().then(job.resolve, job.resolve).finally(() => { thumbRunning -= 1; pumpThumbs(); });
+  }
+}
+
+function pooled(fn) {
+  return new Promise(resolve => { thumbQueue.push({ run: fn, resolve }); pumpThumbs(); });
+}
+
+async function buildThumb(file, time) {
+  const key = thumbKey(file.sha256, time);
+  if (thumbCache.has(key)) return thumbCache.get(key);
+  const hit = await db.get('blobs', key).catch(() => null);
+  if (hit?.blob) {
+    const url = URL.createObjectURL(hit.blob);
+    thumbCache.set(key, url);
+    return url;
+  }
+  const src = await db.get('blobs', file.sha256).catch(() => null);
+  if (!src?.blob) return '';
+  const mime = file.mime || src.blob.type || '';
+  const { imageThumb, videoFrame } = await import('../lib/media.js');
+  const out = mime.startsWith('image/') ? await imageThumb(src.blob)
+    : mime.startsWith('video/') ? await videoFrame(src.blob, time || 0.2)
+    : null;
+  if (!out) return '';
+  await db.put('blobs', { sha256: key, blob: out, size: out.size, at: Date.now(), kind: 'thumb' });
+  if (thumbCache.size > 300) {
+    const first = thumbCache.keys().next().value;
+    URL.revokeObjectURL(thumbCache.get(first));
+    thumbCache.delete(first);
+  }
+  const url = URL.createObjectURL(out);
+  thumbCache.set(key, url);
+  return url;
+}
+
+async function dropThumbs(sha) {
+  const all = await db.all('blobs').catch(() => []);
+  for (const b of all) {
+    if (typeof b.sha256 === 'string' && b.sha256.startsWith(`t:${sha}`)) {
+      const u = thumbCache.get(b.sha256);
+      if (u) { URL.revokeObjectURL(u); thumbCache.delete(b.sha256); }
+      await db.del('blobs', b.sha256).catch(() => {});
+    }
+  }
+}
+
+kernel.thumbUrl = function (file, time = 0) {
+  if (!file?.sha256) return Promise.resolve('');
+  return pooled(() => buildThumb(file, time).catch(() => ''));
+};
+kernel.dropThumbs = dropThumbs;
 
 function decideKind(files, input) {
   if (input.kind) return input.kind;

@@ -18,7 +18,7 @@ export async function render(root, ctx) {
         </div>
         <div class="row" style="margin-top:10px">
           <button class="btn" id="imp">${icon('import')} 导入备份</button>
-          <input type="file" id="imp-file" accept=".zip,.json" hidden>
+          <input type="file" id="imp-file" accept=".zip,.json" multiple hidden>
         </div>
         <p class="muted" id="io-status" style="font-size:12px;margin-top:10px">现有 ${st.total} 条，附件占用 ${fmtBytes(st.bytes)}。</p>
       </div>
@@ -73,13 +73,14 @@ export async function render(root, ctx) {
   };
   $('#imp', root).onclick = () => $('#imp-file', root).click();
   $('#imp-file', root).onchange = async e => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (!(await confirmSheet({ title: '导入这个备份？', body: `${file.name}\n同一条只留一份，较新的那次修改胜出。`, ok: '导入' }))) return;
+    const files = [...e.target.files];
+    if (!files.length) return;
+    const names = files.map(f => f.name).join('\n');
+    if (!(await confirmSheet({ title: files.length > 1 ? `导入这 ${files.length} 个文件？` : '导入这个备份？', body: `${names}\n同一条只留一份，较新的那次修改胜出。旧版分卷备份请把各卷一起选中。`, ok: '导入' }))) return;
     const status = $('#io-status', root);
     status.textContent = '正在读取…';
     try {
-      const r = await kernel.importAll(file);
+      const r = await kernel.importAll(files);
       status.textContent = `导入完成：新增 ${r.added}，更新 ${r.updated}`;
       toast('导入完成', 'ok');
       setTimeout(() => ctx.navigate('/inbox'), 600);

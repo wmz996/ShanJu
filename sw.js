@@ -4,12 +4,12 @@ import { saveBlob } from './js/kernel/blob.js';
 import { normalizeItem } from './js/lib/model.js';
 import { put } from './js/kernel/db.js';
 
-const CACHE = 'shanju-v1';
+const CACHE = 'shanju-v2';
 const SHELL = [
   './', './index.html', './css/app.css',
   './js/main.js', './js/kernel/kernel.js', './js/kernel/registry.js', './js/kernel/ui.js',
   './js/kernel/db.js', './js/kernel/blob.js', './js/kernel/backup.js',
-  './js/lib/text.js', './js/lib/model.js', './js/lib/search.js', './js/lib/zip.js',
+  './js/lib/text.js', './js/lib/model.js', './js/lib/search.js', './js/lib/zip.js', './js/lib/media.js', './js/lib/legacy.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png'
 ];
 
