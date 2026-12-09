@@ -13,6 +13,10 @@ export function $$(sel, root = document) { return [...root.querySelectorAll(sel)
 export function toast(msg, kind = '') {
   let box = document.getElementById('toasts');
   if (!box) { box = h('<div id="toasts" class="toasts"></div>'); document.body.append(box); }
+  // 连续两次存东西会弹两条一模一样的提示，叠在一起反而看不清。同文只留一条。
+  for (const old of box.querySelectorAll('.toast')) {
+    if (old.textContent === msg && !old.classList.contains('out')) return old;
+  }
   const el = h(`<div class="toast ${kind}">${escapeHtml(msg)}</div>`);
   box.append(el);
   setTimeout(() => el.classList.add('out'), 2600);

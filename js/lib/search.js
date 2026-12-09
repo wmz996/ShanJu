@@ -52,7 +52,17 @@ export class SearchIndex {
       if (!keys.length) continue;
       let hit = null;
       for (const k of keys) {
-        const set = this.postings.get(k);
+        let set = this.postings.get(k);
+        // 英文/数字整词索引，打一半（inv → invoice）会一个都命中不了。
+        // 这里补一次前缀合并；最后还有原文 includes 校验，不会带出不相干的。
+        if (!set && keys.length === 1 && /^[a-z0-9]/.test(k) && k.length >= 2) {
+          set = new Set();
+          for (const [key, ids] of this.postings) {
+            if (!key.startsWith(k)) continue;
+            for (const id of ids) set.add(id);
+          }
+          if (!set.size) set = undefined;
+        }
         if (!set) { hit = new Set(); break; }
         if (!hit) hit = new Set(set);
         else for (const id of [...hit]) if (!set.has(id)) hit.delete(id);

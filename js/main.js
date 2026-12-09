@@ -60,6 +60,38 @@ function applyTheme() {
   if (btn) btn.title = `主题：${{ auto: '跟随系统', light: '浅色', dark: '深色' }[saved]}`;
 }
 
+// Service Worker 负责离线与分享入口。这里只管两件事：
+// 一、换新版本时自动接管并重载一次（否则装了桌面版的人会一直停在旧代码上）；
+// 二、回到前台时问一次有没有新版。
+let swReloading = false;
+
+function canReloadNow() {
+  if (document.querySelector('.modal-backdrop')) return false;
+  const tag = document.activeElement?.tagName || '';
+  if (/^(INPUT|TEXTAREA)$/.test(tag)) return false;
+  return document.visibilityState === 'visible';
+}
+
+function setupServiceWorker() {
+  if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) return;
+  const hadController = !!navigator.serviceWorker.controller;
+
+  navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // 第一次安装也会触发。那种情况页面已经是新的，不用重载。
+    if (!hadController || swReloading) return;
+    swReloading = true;
+    if (canReloadNow()) location.reload();
+    else toast('新版本已就绪，下次打开生效');
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    navigator.serviceWorker.getRegistration?.().then(r => r?.update?.()).catch(() => {});
+  });
+}
+
 async function boot() {
   try {
     await kernel.ready;
@@ -89,10 +121,14 @@ async function boot() {
     }
   });
   await route();
+  setupServiceWorker();
 
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js', { type: 'module' }).catch(() => {});
-  }
+  // 分享进来的写入发生在 Service Worker 里，页面里的副本是旧的。收到消息就同步一次。
+  navigator.serviceWorker?.addEventListener('message', async e => {
+    if (e.data?.type !== 'SHARED') return;
+    try { await kernel.reload(); await route(); toast('已收进收件箱', 'ok'); } catch {}
+  });
+
   if (new URLSearchParams(location.search).get('shared')) {
     history.replaceState(null, '', location.pathname + location.hash);
     try {

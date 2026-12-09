@@ -67,11 +67,15 @@ export async function render(root, ctx) {
     const p = partsOf(it);
     const thumb = cover
       ? `<div class="thumb ${cover.mime.startsWith('video/') ? 'is-video' : ''}" data-sha="${cover.sha256}" data-mime="${cover.mime}" data-time="${cover.time || 0}">${icon('image')}${cover.mime.startsWith('video/') ? '<span class="play" aria-hidden="true">▶</span>' : ''}</div>`
-      : `<div class="thumb no-media">${icon(p.link ? 'link' : p.text ? 'text' : 'file')}</div>`;
-    return `<article class="item" data-id="${it.id}" tabindex="0">
+      : `<div class="thumb no-media">${icon(p.link ? 'link' : p.text ? 'text' : p.image ? 'image' : 'file')}</div>`;
+    const desc = it.note || it.text || it.url || (it.files.length ? it.files.map(f => f.name).join(' · ') : '');
+    const bits = [KIND_LABEL[it.kind] || it.kind];
+    if (it.tags.length) bits.push(it.tags.slice(0, 2).map(t => `#${escapeAttr(t)}`).join(' '));
+    return `<article class="item ${cover ? 'media' : ''}" data-id="${it.id}" tabindex="0">
       ${thumb}
       <div class="body"><div class="t">${highlight(it.title, terms)}</div>
-      <div class="d">${highlight((it.note || it.text || it.url || '').slice(0, 160), terms)}</div></div>
+      ${desc ? `<div class="d">${highlight(desc.slice(0, 160), terms)}</div>` : ''}
+      <div class="m">${bits.join(' · ')}</div></div>
       <div class="when">${fmtRelative(it.createdAt)}</div>
     </article>`;
   }

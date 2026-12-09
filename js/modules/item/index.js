@@ -14,12 +14,13 @@ export async function render(root, ctx) {
     return;
   }
   const files = item.files || [];
+  const bodyText = bodyOf(item.text, item.title);
   const media = files.filter(f => f.mime?.startsWith('image/') || f.mime?.startsWith('video/'));
   root.innerHTML = `
     <div class="detail-head">
       <button class="icon-btn" id="back" aria-label="返回">${icon('back')}</button>
       <span class="head-text">
-        <span class="eyebrow">${KIND_LABEL[item.kind] || item.kind} · ${describeParts(item)}</span>
+        <span class="eyebrow">${headLabel(item)}</span>
         <span class="head-date">${fmtDate(item.createdAt, true)}</span>
       </span>
       <span style="flex:1"></span>
@@ -31,7 +32,7 @@ export async function render(root, ctx) {
       <label class="field"><span>备注（只给自己看，第一行会显示在列表里）</span>
         <textarea class="input" id="note" rows="3" placeholder="为什么留着它，以后会在什么场合用到">${escapeHtml(item.note)}</textarea>
       </label>
-      ${item.text ? `<div class="card"><p class="body-text" id="body-text">${escapeHtml(item.text)}</p></div>` : ''}
+      ${bodyText ? `<div class="card"><p class="body-text" id="body-text">${escapeHtml(bodyText)}</p></div>` : ''}
       ${item.url ? `<div class="card"><a href="${escapeHtml(item.url)}" target="_blank" rel="noopener" style="word-break:break-all">${escapeHtml(item.url)}</a></div>` : ''}
       <div class="row">
         <button class="btn small" id="add-tag">${icon('tag')} 打标签</button>
@@ -223,4 +224,23 @@ export async function render(root, ctx) {
     await kernel.remove(id); ctx.navigate('/inbox');
   };
   $('#restore', root)?.addEventListener('click', async () => { await kernel.restore(id); toast('已恢复', 'ok'); render(root, ctx); });
+}
+
+// 笔记的标题就是正文第一行，详情页再把这一行原样铺一遍等于重复。
+// 只去掉与标题相同的那一行，正文其余部分不动。
+function bodyOf(text, title) {
+  const raw = String(text || '');
+  const lines = raw.split(/\r?\n/);
+  // 只有第一行与标题完全相同才去掉；标题被截断时正文里是全文，不能删。
+  const t = String(title || '').trim();
+  const sameAsTitle = line => t && String(line || '').trim() === t;
+  if (lines.length < 2) return sameAsTitle(lines[0]) ? '' : raw.trim();
+  return (sameAsTitle(lines[0]) ? lines.slice(1) : lines).join('\n').trim();
+}
+
+// 「链接 · 链接」这种重复的眉标只留一个。
+function headLabel(item) {
+  const kind = KIND_LABEL[item.kind] || item.kind;
+  const parts = describeParts(item);
+  return parts && parts !== kind ? `${kind} · ${parts}` : kind;
 }

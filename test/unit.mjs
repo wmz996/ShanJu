@@ -189,4 +189,19 @@ t('旧数据：扩展名推断类型', () => {
   assert.equal(guessMime('b.unknown'), 'application/octet-stream');
 });
 
+t('索引：英文打一半也能命中', () => {
+  const ix = new SearchIndex();
+  ix.add('a', 'Invoice 2026 March');
+  assert.deepEqual(ix.search('invo'), ['a']);
+  assert.deepEqual(ix.search('INV'), ['a']);
+});
+
+t('索引：前缀不会带出别的词', () => {
+  const ix = new SearchIndex();
+  ix.add('a', 'invoice');
+  ix.add('b', 'invitation');
+  assert.deepEqual(ix.search('invo'), ['a']);
+  assert.deepEqual(ix.search('invi'), ['b']);
+});
+
 console.log(`\n单元测试 ${n} 项通过`);

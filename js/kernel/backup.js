@@ -90,10 +90,19 @@ async function commit(incoming, blobEntries, { mode, label }) {
     bySha.set(sha, true);
   }
 
-  let added = 0, updated = 0, skipped = 0;
+  let added = 0, updated = 0, skipped = 0, droppedFiles = 0;
   for (const raw of incoming) {
     const inc = normalizeItem(raw);
-    inc.files = (inc.files || []).filter(f => !f.sha256 || bySha.has(f.sha256));
+    // 只保留「包里带了」或「本机已经有」的附件。JSON 备份不带二进制，
+    // 以前一律按包内清单过滤，结果在同一台机器上恢复 JSON 也会把附件引用删掉。
+    const kept = [];
+    for (const f of inc.files || []) {
+      if (!f.sha256) { kept.push(f); continue; }
+      if (bySha.has(f.sha256)) { kept.push(f); continue; }
+      if (await db.get('blobs', f.sha256)) { kept.push(f); continue; }
+      droppedFiles += 1;
+    }
+    inc.files = kept;
     const local = kernel.items.get(inc.id);
     if (!local) {
       kernel.items.set(inc.id, inc);
@@ -108,9 +117,10 @@ async function commit(incoming, blobEntries, { mode, label }) {
       updated++;
     }
   }
-  kernel.log('ok', `${label}导入完成：新增 ${added}，更新 ${updated}，跳过 ${skipped}`);
+  const missing = droppedFiles ? `，${droppedFiles} 个附件本机没有（只恢复了条目信息）` : '';
+  kernel.log(droppedFiles ? 'warn' : 'ok', `${label}导入完成：新增 ${added}，更新 ${updated}，跳过 ${skipped}${missing}`);
   kernel.emit('items:changed', { type: 'import' });
-  return { added, updated, skipped, total: incoming.length };
+  return { added, updated, skipped, droppedFiles, total: incoming.length };
 }
 
 // ---- 旧版（米仓/拾藏）----

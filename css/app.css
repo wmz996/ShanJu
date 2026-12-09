@@ -234,14 +234,14 @@ label.field > span { display: block; font-size: var(--text-xs); color: var(--mut
 .list.d2 { --thumb: 100%; }
 
 .item {
-  display: grid; grid-template-columns: var(--thumb) 1fr auto; gap: var(--space-3);
+  display: grid; grid-template-columns: var(--thumb, 60px) 1fr auto; gap: var(--space-3);
   padding: var(--space-3) 2px; border-bottom: 1px solid var(--line);
   align-items: start; cursor: pointer; position: relative;
 }
 .item:hover { background: color-mix(in oklab, var(--paper-3) 50%, transparent); }
 .item.picked { background: var(--seal-soft); }
 .item .thumb {
-  width: var(--thumb); height: var(--thumb); border-radius: 6px; overflow: hidden;
+  width: var(--thumb, 60px); height: var(--thumb, 60px); border-radius: 6px; overflow: hidden;
   background: var(--paper-3); border: 1px solid var(--line);
   display: grid; place-items: center; color: var(--muted); position: relative;
 }

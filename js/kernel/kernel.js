@@ -13,7 +13,7 @@ let readyPromise = null;
 export const kernel = {
   items: new Map(),
   index: new SearchIndex(),
-  version: '0.2.0',
+  version: '0.2.1',
   schema: 1,
 
   get ready() { return readyPromise || (readyPromise = this.boot()); },
@@ -247,8 +247,16 @@ export const kernel = {
   },
 
   async wipe() {
-    await db.clear('items'); await db.clear('blobs'); await db.clear('assets'); await db.clear('meta');
-    this.items.clear(); this.index = new SearchIndex();
+    // 条目、附件、缩略图、日志、模块状态全清。只清一半会留下指向不存在附件的缩略图。
+    for (const store of ['items', 'blobs', 'assets', 'meta', 'events', 'modules']) {
+      await db.clear(store);
+    }
+    for (const url of thumbCache.values()) URL.revokeObjectURL(url);
+    thumbCache.clear();
+    this.items.clear();
+    this.index = new SearchIndex();
+    this.metaCache?.clear();
+    this.log('warn', '清空全部数据');
     this.emit('items:changed', { type: 'wipe' });
   }
 };
@@ -293,14 +301,29 @@ async function buildThumb(file, time) {
     : null;
   if (!out) return '';
   await db.put('blobs', { sha256: key, blob: out, size: out.size, at: Date.now(), kind: 'thumb' });
-  if (thumbCache.size > 300) {
-    const first = thumbCache.keys().next().value;
-    URL.revokeObjectURL(thumbCache.get(first));
-    thumbCache.delete(first);
-  }
   const url = URL.createObjectURL(out);
+  evictThumbs(key);
   thumbCache.set(key, url);
   return url;
+}
+
+// 缩略图缓存是有上限的，但淘汰时必须避开正在页面上显示的那几张：
+// 以前直接 revoke 最旧的一条，滚得越多，越容易把眼前已经加载好的图弄成空白。
+const THUMB_LIMIT = 400;
+
+function thumbInUse(url) {
+  if (typeof document === 'undefined' || !url) return false;
+  try { return !!document.querySelector(`img[src="${url}"]`); } catch { return true; }
+}
+
+function evictThumbs(keepKey) {
+  if (thumbCache.size <= THUMB_LIMIT) return;
+  for (const [k, url] of [...thumbCache]) {
+    if (thumbCache.size <= Math.floor(THUMB_LIMIT * 0.8)) break;
+    if (k === keepKey || thumbInUse(url)) continue;
+    URL.revokeObjectURL(url);
+    thumbCache.delete(k);
+  }
 }
 
 async function dropThumbs(sha) {

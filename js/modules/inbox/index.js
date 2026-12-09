@@ -67,7 +67,7 @@ export async function render(root, ctx) {
     const all = base();
     const counts = {};
     for (const k of KINDS) counts[k[0]] = all.filter(it => kindOf(it, k[0])).length;
-    const total = kernel.list({ tag, q }).length;
+    const total = all.length;
     const seg = $('#kind-seg', root);
     seg.innerHTML = [
       `<button class="chip ${kinds.length ? '' : 'on'}" data-kind="">全部 ${total}</button>`,
@@ -131,7 +131,7 @@ export async function render(root, ctx) {
       ? `<div class="thumb ${cover.mime.startsWith('video/') ? 'is-video' : ''}" data-sha="${cover.sha256}" data-mime="${cover.mime}" data-time="${cover.time || 0}">${icon('image')}${cover.mime.startsWith('video/') ? '<span class="play" aria-hidden="true">▶</span>' : ''}</div>`
       : `<div class="thumb no-media">${icon(it.kind === 'link' ? 'link' : it.kind === 'text' ? 'text' : p.image > 0 ? 'image' : 'file')}</div>`;
     let desc = it.note || it.text || it.url || (it.files.length ? it.files.map(f => f.name).join(' · ') : '');
-    if (desc.startsWith(it.title)) desc = desc.slice(it.title.length).replace(/^[\s。，、：:]+/, '');
+    desc = dropTitle(desc, it.title);
     if (desc.length < 2 || /^\.[a-z0-9]{1,6}$/i.test(desc.trim())) desc = '';
     const bits = [];
     if (p.image > 1 || (p.image && p.video)) bits.push(`${p.image + p.video} 项`);
@@ -263,6 +263,16 @@ export async function render(root, ctx) {
   drawDensity(); drawChips(); drawFacets(); draw();
   const off = kernel.on('items:changed', () => { drawChips(); drawFacets(); draw(); });
   return () => off();
+}
+
+// 标题取自正文首行时，列表里再显示一遍就是重复。标题被截断成「…」也要能对上。
+function dropTitle(text, title) {
+  const s = String(text || '');
+  const raw = String(title || '');
+  // 标题被截断（结尾是 …）说明它本来就是这一整句的开头，剩下的半句放在下面没有意义，整条不要。
+  if (raw.endsWith('…')) return s.startsWith(raw.slice(0, -1)) ? '' : s;
+  if (!raw || !s.startsWith(raw)) return s;
+  return s.slice(raw.length).replace(/^[\s。，、：:]+/, '');
 }
 
 function dist(touches) {

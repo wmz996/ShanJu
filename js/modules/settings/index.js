@@ -81,8 +81,9 @@ export async function render(root, ctx) {
     status.textContent = '正在读取…';
     try {
       const r = await kernel.importAll(files);
-      status.textContent = `导入完成：新增 ${r.added}，更新 ${r.updated}`;
-      toast('导入完成', 'ok');
+      const miss = r.droppedFiles ? `，${r.droppedFiles} 个附件本机没有（只恢复了信息）` : '';
+      status.textContent = `导入完成：新增 ${r.added}，更新 ${r.updated}${miss}`;
+      toast(r.droppedFiles ? '导入完成，有附件缺失' : '导入完成', 'ok');
       setTimeout(() => ctx.navigate('/inbox'), 600);
     } catch (err) {
       status.textContent = `导入失败：${err.message}`;
